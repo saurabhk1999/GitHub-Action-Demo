@@ -41,7 +41,7 @@ jobs:
             --subscription "$SUBSCRIPTION_ID" \
             --allow-no-subscriptions \
             --output none
-          echo "Logged in to Azure as service principal $AZURE_CLIENT_ID"
+          echo "Logged in to Azure as service principal $CLIENT_ID"
 
       - name: Find VM in subscription
         env:
