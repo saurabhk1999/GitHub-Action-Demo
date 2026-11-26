@@ -3,6 +3,10 @@ name: azure-login
 on:
   workflow_dispatch:
 
+permissions:
+  id-token: write
+  contents: read
+
 jobs:
   azure-login:
     runs-on: ubuntu-latest
