@@ -1,0 +1,129 @@
+name: Check Azure Windows VM Uptime
+
+on:
+  workflow_dispatch:
+    inputs:
+      subscription:
+        description: "Azure subscription ID or name"
+        required: true
+        type: string
+      vm_name:
+        description: "VM name (leave empty to use the only VM in the subscription)"
+        required: false
+        type: string
+      password:
+        description: "Password for azureuser"
+        required: true
+        type: string
+
+jobs:
+  uptime:
+    runs-on: ubuntu-latest
+    env:
+      VM_USER: azureuser
+    steps:
+      - name: Mask password in logs
+        env:
+          VM_PASSWORD: ${{ inputs.password }}
+        run: echo "::add-mask::$VM_PASSWORD"
+
+      - name: Login to Azure with client secret
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ secrets.SUBSCRIPTION_ID }}
+        run: |
+          az login --service-principal \
+            --username "$CLIENT_ID" \
+            --password "$CLIENT_SECRET" \
+            --tenant "$TENANT_ID" \
+            --subscription "$SUBSCRIPTION_ID" \
+            --allow-no-subscriptions \
+            --output none
+          echo "Logged in to Azure as service principal $AZURE_CLIENT_ID"
+
+      - name: Find VM in subscription
+        env:
+          SUBSCRIPTION: ${{ inputs.subscription }}
+          VM_NAME: ${{ inputs.vm_name }}
+        run: |
+          az account set --subscription "$SUBSCRIPTION"
+
+          echo "VMs found in subscription:"
+          az vm list -d --query "[].{Name:name, ResourceGroup:resourceGroup, OS:storageProfile.osDisk.osType, State:powerState, PublicIP:publicIps}" -o table
+
+          VMS=$(az vm list -d -o json)
+
+          if [ -n "$VM_NAME" ]; then
+            VM=$(echo "$VMS" | jq -c --arg n "$VM_NAME" '[.[] | select(.name==$n)] | .[0] // empty')
+          else
+            COUNT=$(echo "$VMS" | jq 'length')
+            if [ "$COUNT" -ne 1 ]; then
+              echo "::error::Found $COUNT VMs. Re-run and provide the vm_name input."
+              exit 1
+            fi
+            VM=$(echo "$VMS" | jq -c '.[0]')
+          fi
+
+          if [ -z "$VM" ]; then
+            echo "::error::VM '$VM_NAME' not found in subscription."
+            exit 1
+          fi
+
+          FOUND_NAME=$(echo "$VM" | jq -r '.name')
+          FOUND_RG=$(echo "$VM" | jq -r '.resourceGroup')
+          FOUND_STATE=$(echo "$VM" | jq -r '.powerState')
+          FOUND_IP=$(echo "$VM" | jq -r '.publicIps')
+
+          if [ "$FOUND_STATE" != "VM running" ]; then
+            echo "::error::VM $FOUND_NAME is not running (state: $FOUND_STATE)."
+            exit 1
+          fi
+          if [ -z "$FOUND_IP" ] || [ "$FOUND_IP" = "null" ]; then
+            echo "::error::VM $FOUND_NAME has no public IP."
+            exit 1
+          fi
+
+          echo "Selected VM: $FOUND_NAME (RG: $FOUND_RG, IP: $FOUND_IP)"
+          echo "VM_FOUND_NAME=$FOUND_NAME" >> "$GITHUB_ENV"
+          echo "VM_FOUND_RG=$FOUND_RG" >> "$GITHUB_ENV"
+          echo "VM_FOUND_IP=$FOUND_IP" >> "$GITHUB_ENV"
+
+      - name: Check uptime over SSH
+        env:
+          VM_PASSWORD: ${{ inputs.password }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+
+          # PowerShell script executed on the Windows VM
+          PS_SCRIPT='$boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime; $up = (Get-Date) - $boot; "{0}|{1} days {2} hours {3} minutes" -f $boot.ToString("yyyy-MM-dd HH:mm:ss"), $up.Days, $up.Hours, $up.Minutes'
+          ENCODED=$(printf '%s' "$PS_SCRIPT" | iconv -t UTF-16LE | base64 -w 0)
+
+          RESULT=$(SSHPASS="$VM_PASSWORD" sshpass -e ssh \
+            -o StrictHostKeyChecking=accept-new \
+            -o PreferredAuthentications=password \
+            -o PubkeyAuthentication=no \
+            "$VM_USER@$VM_FOUND_IP" \
+            "powershell -NoProfile -NonInteractive -EncodedCommand $ENCODED" | tr -d '\r')
+
+          BOOT_TIME="${RESULT%%|*}"
+          UPTIME="${RESULT#*|}"
+
+          echo "VM            : $VM_FOUND_NAME"
+          echo "Resource group: $VM_FOUND_RG"
+          echo "IP            : $VM_FOUND_IP"
+          echo "Server uptime : $UPTIME"
+          echo "Up since      : $BOOT_TIME"
+
+          {
+            echo "### Azure Windows VM Uptime"
+            echo ""
+            echo "| Item | Value |"
+            echo "|------|-------|"
+            echo "| VM | $VM_FOUND_NAME |"
+            echo "| Resource group | $VM_FOUND_RG |"
+            echo "| IP | $VM_FOUND_IP |"
+            echo "| Uptime | $UPTIME |"
+            echo "| Up since | $BOOT_TIME |"
+          } >> "$GITHUB_STEP_SUMMARY"
