@@ -57,6 +57,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+
+      - name: Create Resource Group
+        run: |
+
+          New-AzResourceGroup `
+          -Name "rg-action-demo" `
+          -Location "eastus"
+
       - name: Logout
         if: always()
         run: az logout || true
+
+      
