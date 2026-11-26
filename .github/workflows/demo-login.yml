@@ -58,12 +58,27 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
 
-      - name: Create Resource Group
+      - name: Create resource group
+        env:
+          RESOURCE_GROUP: ${{ inputs.resource_group }}
+          LOCATION: ${{ inputs.location }}
         run: |
+          if [ "$(az group exists --name "$RESOURCE_GROUP")" = "true" ]; then
+            echo "Resource group '$RESOURCE_GROUP' already exists, nothing to create."
+          else
+            az group create --name "$RESOURCE_GROUP" --location "$LOCATION" --output table
+            echo "Resource group '$RESOURCE_GROUP' created in $LOCATION."
+          fi
 
-          New-AzResourceGroup `
-          -Name "rg-action-demo" `
-          -Location "eastus"
+          {
+            echo "### Resource Group"
+            echo ""
+            echo "| Item | Value |"
+            echo "|------|-------|"
+            echo "| Name | $RESOURCE_GROUP |"
+            echo "| Location | $LOCATION |"
+            echo "| State | $(az group show --name "$RESOURCE_GROUP" --query properties.provisioningState -o tsv) |"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Logout
         if: always()
