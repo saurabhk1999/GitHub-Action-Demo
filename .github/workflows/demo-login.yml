@@ -1,0 +1,62 @@
+name: Azure Login
+
+on:
+  workflow_dispatch:
+    inputs:
+      subscription:
+        description: "Azure subscription ID or name (optional)"
+        required: false
+        type: string
+
+jobs:
+  azure-login:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to Azure with client secret
+        env:
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          missing=0
+          for name in AZURE_CLIENT_ID AZURE_CLIENT_SECRET AZURE_TENANT_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Secret $name is empty or missing. Add it under Settings > Secrets and variables > Actions > Secrets."
+              missing=1
+            fi
+          done
+          [ "$missing" -eq 0 ] || exit 1
+
+          az login --service-principal \
+            --username "$AZURE_CLIENT_ID" \
+            --password "$AZURE_CLIENT_SECRET" \
+            --tenant "$AZURE_TENANT_ID" \
+            --allow-no-subscriptions \
+            --output none
+
+          echo "Logged in to Azure successfully."
+
+      - name: Select subscription
+        if: ${{ inputs.subscription != '' }}
+        env:
+          SUBSCRIPTION: ${{ inputs.subscription }}
+        run: az account set --subscription "$SUBSCRIPTION"
+
+      - name: Show account details
+        run: |
+          echo "Subscriptions this identity can access:"
+          az account list --query "[].{Name:name, Id:id, State:state}" -o table
+
+          {
+            echo "### Azure Login"
+            echo ""
+            echo "Authenticated successfully with service principal."
+            echo ""
+            echo '```'
+            az account list --query "[].{Name:name, Id:id, State:state}" -o table
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logout
+        if: always()
+        run: az logout || true
