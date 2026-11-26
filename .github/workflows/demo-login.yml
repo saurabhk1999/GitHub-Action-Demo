@@ -8,6 +8,16 @@ on:
         required: false
         type: string
 
+      resource_group:
+        description: "Name of the resource group to create"
+        required: true
+        type: string
+      location:
+        description: "Azure region (e.g. centralindia, eastus, westeurope)"
+        required: true
+        default: "centralindia"
+        type: string
+
 jobs:
   azure-login:
     runs-on: ubuntu-latest
